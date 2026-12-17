@@ -2,7 +2,7 @@
 BUILD.bazel for @tummycrypt/tinyland-activitypub.
 
   Bazel:      bazel build //:pkg //:typecheck && bazel test //...
-  Consumers:  bazel_dep(name = "tummycrypt_tinyland_activitypub", version = "1.0.0")
+  Consumers:  bazel_dep(name = "tummycrypt_tinyland_activitypub", version = "1.1.0")
               from xoxd-ai/bazel-registry; the package is not published to npm.
 """
 
@@ -53,7 +53,7 @@ npm_package(
         ":tinyland_activitypub",
     ],
     package = "@tummycrypt/tinyland-activitypub",
-    version = "1.0.0",
+    version = "1.1.0",
     publishable = False,
     visibility = ["//visibility:public"],
 )

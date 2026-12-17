@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-17
 
 The [organization wire adapter](docs/organization-wire.md) adds the `./wire`
 subpath. A host can project public notices, withdraw them and sign requests
