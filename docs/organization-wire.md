@@ -8,9 +8,11 @@ selected. The adapter never reads a feed to decide whether to publish.
 ## Identity
 
 ```ts
-import { createOrganizationWire } from '@tummycrypt/tinyland-activitypub/wire';
+import { createOrganizationWire, deriveActorToken } from '@tummycrypt/tinyland-activitypub/wire';
 
+const installationId = 'group.example:publication:1';
 const wire = createOrganizationWire({
+  installationId,
   handle: '@notices@group.example',
   origin: 'https://social.group.example',
   siteOrigin: 'https://members.group.example',
@@ -19,14 +21,48 @@ const wire = createOrganizationWire({
   publicKeyPem, // SPKI PEM from the host's RSA signer
 });
 const actor = wire.actor();
+const actorToken = deriveActorToken(installationId);
 ```
 
-Serve WebFinger at `/.well-known/webfinger` on the account domain and actor
-host. Pass the decoded resource to `wire.webfinger(resource)`. Return
-`application/jrd+json` or HTTP 404 for a missing match. Serve the actor at
-`actor.id` with `application/activity+json`. The host implements the inbox,
-followers and following routes in the actor document. Preserve these identity
-URLs and key ownership across restarts.
+Choose a permanent installation ID unique to this actor. The example yields
+`myIvjLUiN67taI4cBQdg6U01pJVlA8EJhVQwM94vmHw`. If the host already
+allocated a token, pass `actorToken` in place of `installationId`. Tokens
+use 16 to 64 ASCII letters, digits, underscores or hyphens.
+Rotating a key or changing the display name, profile or handle preserves
+the token. Keep the social origin stable because it owns the actor URL.
+
+Serve WebFinger at `/.well-known/webfinger` on both the account domain
+`group.example` and the social origin `social.group.example`. Pass the decoded
+resource to `wire.webfinger(resource)`. Return `application/jrd+json` or HTTP
+404 for a missing match. Both hosts report `acct:notices@group.example`.
+The social origin serves `/ap/actors/<actorToken>` as
+`application/activity+json` and implements its inbox, outbox, followers and
+following routes. The separate site origin serves notice pages and photos.
+
+## Public paths
+
+```ts
+import { PUBLIC_PATH, isInboxContentType } from '@tummycrypt/tinyland-activitypub/public-path';
+
+const rawPath = requestTarget.split('?', 1)[0];
+const admitted = PUBLIC_PATH.test(rawPath);
+```
+
+The [path rule](../src/public-path.ts) matches the hub's raw paths. Split
+off the query before testing. Do not decode or normalize paths first.
+Retain the query for WebFinger and HTTP signature verification. Restrict
+each host to the routes and methods it actually serves. A matching path
+alone grants no access.
+
+On an inbox POST use `isInboxContentType(request.headers.get('content-type'))`
+before reading the body. It accepts `application/activity+json` and
+`application/ld+json` with optional parameters. Bound the body size and
+authenticate the request separately.
+
+Index `wire.objectToken(noticeId)` with each current row. On
+`/ap/objects/<token>` look up that exact token in the actor's store.
+`wire.objectId(noticeId)` returns the complete public URL. Activity IDs
+use fragments on the object URL so they need no extra public paths.
 
 ## Release
 

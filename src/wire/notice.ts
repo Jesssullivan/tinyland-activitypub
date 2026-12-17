@@ -77,9 +77,17 @@ function publicLink(value: string, origin: string): string {
   return value;
 }
 
-function reference(id: string, revision: number): void {
-  requireValid(typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id) &&
-    Number.isSafeInteger(revision) && revision > 0);
+function noticeReference(id: string): void {
+  requireValid(typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id));
+}
+
+export function objectToken(actorId: string, noticeId: string): string {
+  noticeReference(noticeId);
+  return createHash('sha256').update(JSON.stringify(['notice/v1', actorId, noticeId])).digest('base64url');
+}
+
+export function objectId(actorId: string, noticeId: string): string {
+  return `${new URL(actorId).origin}/ap/objects/${objectToken(actorId, noticeId)}`;
 }
 
 function photoType(url: string): string {
@@ -123,7 +131,8 @@ export function project(
   requireValid(delivery.channel === 'activitypub' && delivery.actor === handle &&
     typeof delivery.key === 'string' && delivery.key.length > 0);
   const { noticeId, operation, revision } = delivery;
-  reference(noticeId, revision);
+  noticeReference(noticeId);
+  requireValid(Number.isSafeInteger(revision) && revision > 0);
   const url = publicLink(delivery.url, siteOrigin);
   const at = instant(releasedAt);
   if (previous) {
@@ -161,10 +170,10 @@ export function activity(
 ): NoticeActivity {
   fields(current, ['actorId', 'noticeId', 'revision', 'operation', 'publishedAt', 'releasedAt', 'item']);
   const { noticeId, revision, operation, publishedAt, releasedAt } = current;
-  reference(noticeId, revision);
+  requireValid(Number.isSafeInteger(revision) && revision > 0);
   requireValid(current.actorId === actorId && instant(publishedAt) === publishedAt &&
     instant(releasedAt) === releasedAt && releasedAt >= publishedAt);
-  const id = `${actorId}/objects/${noticeId}`;
+  const id = objectId(actorId, noticeId);
   // A delayed first copy and a correction carry the same current Note.
   // Their activity IDs must differ for remote deduplication.
   requireValid(typeof firstDelivery === 'boolean');
@@ -185,7 +194,7 @@ export function activity(
     };
   }
   return {
-    '@context': context, id: `${id}/activities/${change}`, type, actor: actorId,
+    '@context': context, id: `${id}#activity-${change}`, type, actor: actorId,
     ...audience, published: releasedAt, object,
   };
 }

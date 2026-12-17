@@ -1,10 +1,14 @@
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { createOrganizationWire, type NoticeDelivery, type PublishedNotice } from '../src/wire/index.js';
+import {
+  createOrganizationWire, deriveActorToken, PUBLIC_PATH,
+  type NoticeDelivery, type OrganizationWireOptions, type PublishedNotice,
+} from '../src/wire/index.js';
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const options = {
+  installationId: 'group.example:publication:1',
   handle: '@notices@group.example',
   origin: 'https://social.group.example',
   siteOrigin: 'https://members.group.example',
@@ -14,7 +18,8 @@ const options = {
   publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
 };
 const wire = createOrganizationWire(options);
-const actorId = options.origin + '/ap/actors/brand/notices';
+const token = 'myIvjLUiN67taI4cBQdg6U01pJVlA8EJhVQwM94vmHw';
+const actorId = options.origin + '/ap/actors/' + token;
 const noticeId = 'b851c55a-d60c-41fd-887a-e3c999b04c6d';
 const url = options.siteOrigin + '/notices/' + noticeId;
 const item = {
@@ -68,6 +73,43 @@ describe('organization discovery', () => {
     expect(wire.webfinger('acct:notices@group.example.attacker.example')).toBeNull();
   });
 
+  it('keeps the same opaque IDs through key rotation and account edits', () => {
+    const { installationId, ...base } = options;
+    expect(deriveActorToken(installationId)).toBe(token);
+    const rotated = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const renamed = createOrganizationWire({
+      ...options, handle: '@updates@group.example', name: 'News', summary: 'Renamed',
+      profile: 'https://group.example/updates',
+      publicKeyPem: rotated.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    });
+    const allocated = createOrganizationWire({ ...base, actorToken: token });
+    for (const other of [renamed, allocated]) {
+      expect(other.actor().id).toBe(actorId);
+      expect(other.objectId(noticeId)).toBe(wire.objectId(noticeId));
+      expect(other.objectToken(noticeId)).toBe(wire.objectToken(noticeId));
+    }
+    expect(renamed.webfinger('acct:notices@group.example')).toBeNull();
+    expect(renamed.webfinger('acct:updates@group.example')?.links[0].href).toBe(actorId);
+    const separate = createOrganizationWire({ ...base, actorToken: 'a'.repeat(16) });
+    expect(separate.actor().id).not.toBe(actorId);
+    expect(separate.objectId(noticeId)).not.toBe(wire.objectId(noticeId));
+    expect(wire.objectId(noticeId)).toBe(options.origin + '/ap/objects/' + wire.objectToken(noticeId));
+    expect(wire.objectId(noticeId)).not.toContain(noticeId);
+    expect(() => wire.objectId('../bad')).toThrow();
+    for (const patch of [
+      {}, { installationId: '' }, { installationId: ' test' }, { actorToken: token, installationId },
+      { actorToken: 'a'.repeat(15) }, { actorToken: 'a'.repeat(65) }, { actorToken: 'a'.repeat(16) + '/' },
+    ]) expect(() => createOrganizationWire({ ...base, ...patch } as OrganizationWireOptions)).toThrow();
+  });
+
+  it('uses the exact public actor and object routes for every local ActivityPub identifier', () => {
+    const actor = wire.actor();
+    for (const uri of [
+      actor.id, actor.inbox, actor.outbox, actor.followers, actor.following, actor.publicKey.id,
+      wire.objectId(noticeId), wire.activity(created).id, wire.activity(updated).id, wire.activity(deleted).id,
+    ]) expect(PUBLIC_PATH.test(new URL(uri).pathname)).toBe(true);
+  });
+
   it('isolates configuration and rejects malformed identities and private keys', () => {
     const other = createOrganizationWire({ ...options, origin: 'https://other.example' });
     expect(() => other.activity(created)).toThrow();
@@ -106,7 +148,7 @@ describe('current public copy', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     const note = await response.json();
     expect(note).toMatchObject({
-      id: actorId + '/objects/' + noticeId, type: 'Note', attributedTo: actorId, published: releasedAt, url,
+      id: wire.objectId(noticeId), type: 'Note', attributedTo: actorId, published: releasedAt, url,
       to: ['https://www.w3.org/ns/activitystreams#Public'], cc: [actorId + '/followers'],
       attachment: [{ type: 'Image', mediaType: 'image/jpeg', name: 'A piano', url: item.photo.url, width: 960, height: 640 }],
     });
@@ -220,6 +262,7 @@ describe('host-signed requests', () => {
       object: { type: 'Follow', actor: follow.actor, object: actorId, id: follow.id },
     });
     expect(accept.object).not.toHaveProperty('extra');
+    expect(PUBLIC_PATH.test(new URL(accept.id).pathname)).toBe(true);
     expect((await (await wire.acceptFollow(follow, post)).json()).id).toEqual(accept.id);
     expect(() => wire.acceptFollow({ ...follow, object: 'https://elsewhere.example/other' }, post)).toThrow();
   });

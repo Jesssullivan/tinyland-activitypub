@@ -1,17 +1,18 @@
 import { createHash } from 'node:crypto';
-import { buildBrandActorUris } from '../services/BrandActorService.js';
+import { AP_ID_PATTERN } from '../public-path.js';
 import type { WebFingerResource } from '../services/WebFingerService.js';
 import type { Accept, OrderedCollection, Organization, PublicKey } from '../types/activitystreams.js';
 import {
-  activity, context, html, project, requireValid,
+  activity, context, html, objectId, objectToken, project, requireValid,
   type DeliveryOptions, type NoticeDelivery, type ProjectionOptions, type PublishedNotice,
 } from './notice.js';
 import { actorKey, httpsUrl, preparePost, type PostOptions } from './sign.js';
 
+export { AP_ID_PATTERN, PUBLIC_PATH, isInboxContentType } from '../public-path.js';
 export type { DeliveryOptions, NoticeActivity, NoticeDelivery, ProjectionOptions, PublishedNotice } from './notice.js';
 export type { PostOptions } from './sign.js';
 
-export interface OrganizationWireOptions {
+export type OrganizationWireOptions = {
   /** Public @name@domain, which may use a different domain from the actor. */
   handle: string;
   /** Origin serving the actor, its inbox, outbox and objects. */
@@ -22,6 +23,18 @@ export interface OrganizationWireOptions {
   name: string;
   summary?: string;
   publicKeyPem: string;
+} & (
+  /** A durable installation identity unique to this actor. */
+  | { installationId: string; actorToken?: never }
+  /** A previously allocated opaque actor token. */
+  | { actorToken: string; installationId?: never }
+);
+
+/** Keep this namespace stable. Handles, profile fields and signing keys can change. */
+export function deriveActorToken(installationId: string): string {
+  requireValid(typeof installationId === 'string' && installationId.length > 0 &&
+    installationId.trim() === installationId);
+  return createHash('sha256').update(JSON.stringify(['organization/v1', installationId])).digest('base64url');
 }
 
 export interface VerifiedFollow {
@@ -34,12 +47,20 @@ export interface VerifiedFollow {
 /** Independent, stateless wire format for an explicitly public organization. */
 export function createOrganizationWire(options: OrganizationWireOptions) {
   const { handle, origin, siteOrigin, profile, name, summary } = options;
-  const parts = /^@([a-z0-9-]+)@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/.exec(handle);
+  const parts = /^@([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/.exec(handle);
   requireValid(parts && httpsUrl(origin).origin === origin && httpsUrl(siteOrigin).origin === siteOrigin);
   const [, username, domain] = parts;
   const subject = `acct:${username}@${domain}`;
-  const uris = buildBrandActorUris(username, origin);
-  const { actorId, publicKeyId, inbox, outbox, following, followers } = uris;
+  requireValid((options.actorToken === undefined) !== (options.installationId === undefined));
+  const token = options.actorToken === undefined ? deriveActorToken(options.installationId) : options.actorToken;
+  requireValid(typeof token === 'string' && AP_ID_PATTERN.test(token));
+  const actorId = `${origin}/ap/actors/${token}`;
+  const publicKeyId = `${actorId}#main-key`;
+  const inbox = `${actorId}/inbox`;
+  const outbox = `${actorId}/outbox`;
+  const followers = `${actorId}/followers`;
+  const following = `${actorId}/following`;
+  const actorResource = `acct:${username}@${new URL(origin).hostname}`;
   const key = actorKey(options.publicKeyPem);
   const publicKeyPem = key.export({ type: 'spki', format: 'pem' }).toString();
   requireValid(typeof name === 'string' && name.trim() && !httpsUrl(profile).search);
@@ -58,7 +79,7 @@ export function createOrganizationWire(options: OrganizationWireOptions) {
     },
 
     webfinger(resource: string): WebFingerResource | null {
-      if (resource !== subject && resource !== uris.webFingerResource && resource !== actorId) return null;
+      if (resource !== subject && resource !== actorResource && resource !== actorId) return null;
       return {
         subject, aliases: [actorId, profile],
         links: [
@@ -73,6 +94,8 @@ export function createOrganizationWire(options: OrganizationWireOptions) {
     },
 
     activity: asActivity,
+    objectToken: (noticeId: string) => objectToken(actorId, noticeId),
+    objectId: (noticeId: string) => objectId(actorId, noticeId),
 
     object(current: PublishedNotice | null): Response {
       const headers = { 'cache-control': 'no-store', 'content-type': 'application/activity+json' };
@@ -110,7 +133,7 @@ export function createOrganizationWire(options: OrganizationWireOptions) {
       httpsUrl(id);
       const hash = createHash('sha256').update(JSON.stringify([actor, id])).digest('hex');
       const accept: Accept = {
-        '@context': context, id: `${actorId}/accepts/${hash}`, type: 'Accept',
+        '@context': context, id: `${actorId}#accept-${hash}`, type: 'Accept',
         actor: actorId, to: [actor], object: { type, id, actor, object },
       };
       return preparePost(accept, publicKeyId, key, post);

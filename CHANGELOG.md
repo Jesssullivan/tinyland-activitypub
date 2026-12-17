@@ -4,7 +4,9 @@
 
 The [organization wire adapter](docs/organization-wire.md) adds the `./wire`
 subpath. A host can project public notices, withdraw them and sign requests
-with its own key service. Existing actor and audience settings stay unchanged.
+with its own key service. The `./public-path` export supplies the raw
+public route rule and inbox content type check. Existing actor and audience
+settings stay unchanged.
 
 ## 1.0.0 — 2026-10-14
 

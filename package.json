@@ -33,6 +33,10 @@
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui/index.js"
     },
+    "./public-path": {
+      "types": "./dist/public-path.d.ts",
+      "import": "./dist/public-path.js"
+    },
     "./wire": {
       "types": "./dist/wire/index.d.ts",
       "import": "./dist/wire/index.js"
