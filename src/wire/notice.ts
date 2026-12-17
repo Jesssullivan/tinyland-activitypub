@@ -42,6 +42,11 @@ export interface NoticeActivity extends Activity {
   published: string;
 }
 
+export interface DeliveryOptions {
+  /** True for a destination that still needs its first copy of this Note. */
+  firstDelivery?: boolean;
+}
+
 export interface ProjectionOptions {
   releasedAt: string | Date;
   previous?: PublishedNotice | null;
@@ -152,7 +157,7 @@ function content({ title, body, date, event, url }: NoticeItem): string {
 }
 
 export function activity(
-  actorId: string, siteOrigin: string, current: PublishedNotice,
+  actorId: string, siteOrigin: string, current: PublishedNotice, { firstDelivery = false }: DeliveryOptions = {},
 ): NoticeActivity {
   fields(current, ['actorId', 'noticeId', 'revision', 'operation', 'publishedAt', 'releasedAt', 'item']);
   const { noticeId, revision, operation, publishedAt, releasedAt } = current;
@@ -160,7 +165,11 @@ export function activity(
   requireValid(current.actorId === actorId && instant(publishedAt) === publishedAt &&
     instant(releasedAt) === releasedAt && releasedAt >= publishedAt);
   const id = `${actorId}/objects/${noticeId}`;
-  const change = createHash('sha256').update(JSON.stringify([id, revision])).digest('hex');
+  // A delayed first copy and a correction carry the same current Note.
+  // Their activity IDs must differ for remote deduplication.
+  requireValid(typeof firstDelivery === 'boolean');
+  const type = operation === 'Update' && firstDelivery ? 'Create' : operation;
+  const change = createHash('sha256').update(JSON.stringify([id, revision, type])).digest('hex');
   const audience = { to: [`${context}#Public`], cc: [`${actorId}/followers`] };
   let object: Note | Tombstone;
   if (operation === 'Delete') {
@@ -176,7 +185,7 @@ export function activity(
     };
   }
   return {
-    '@context': context, id: `${id}/activities/${change}`, type: operation, actor: actorId,
+    '@context': context, id: `${id}/activities/${change}`, type, actor: actorId,
     ...audience, published: releasedAt, object,
   };
 }

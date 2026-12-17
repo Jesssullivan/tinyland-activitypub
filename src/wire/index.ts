@@ -4,11 +4,11 @@ import type { WebFingerResource } from '../services/WebFingerService.js';
 import type { Accept, OrderedCollection, Organization, PublicKey } from '../types/activitystreams.js';
 import {
   activity, context, html, project, requireValid,
-  type NoticeDelivery, type ProjectionOptions, type PublishedNotice,
+  type DeliveryOptions, type NoticeDelivery, type ProjectionOptions, type PublishedNotice,
 } from './notice.js';
 import { actorKey, httpsUrl, preparePost, type PostOptions } from './sign.js';
 
-export type { NoticeActivity, NoticeDelivery, ProjectionOptions, PublishedNotice } from './notice.js';
+export type { DeliveryOptions, NoticeActivity, NoticeDelivery, ProjectionOptions, PublishedNotice } from './notice.js';
 export type { PostOptions } from './sign.js';
 
 export interface OrganizationWireOptions {
@@ -44,7 +44,8 @@ export function createOrganizationWire(options: OrganizationWireOptions) {
   const publicKeyPem = key.export({ type: 'spki', format: 'pem' }).toString();
   requireValid(typeof name === 'string' && name.trim() && !httpsUrl(profile).search);
   const description = summary ? html(summary) : '';
-  const asActivity = (row: PublishedNotice) => activity(actorId, siteOrigin, row);
+  const asActivity = (row: PublishedNotice, delivery?: DeliveryOptions) =>
+    activity(actorId, siteOrigin, row, delivery);
 
   return {
     actor(): Organization & { preferredUsername: string; publicKey: PublicKey } {
@@ -97,8 +98,8 @@ export function createOrganizationWire(options: OrganizationWireOptions) {
       };
     },
 
-    signedPost(current: PublishedNotice, post: PostOptions): Promise<Request> {
-      return preparePost(asActivity(current), publicKeyId, key, post);
+    signedPost(current: PublishedNotice, post: PostOptions & DeliveryOptions): Promise<Request> {
+      return preparePost(asActivity(current, post), publicKeyId, key, post);
     },
 
     /** The host authenticates and approves the Follow and resolves the follower's inbox. */

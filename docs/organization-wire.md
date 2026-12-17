@@ -65,13 +65,20 @@ credentials, fragments and query strings.
 ## Delivery
 
 Before each attempt, check the current revision, follower state, moderation
-and destination policy. Reuse `wire.activity(current).id` for retries. Never
-send an obsolete job. Track attempts per destination and process withdrawals
-for prior recipients.
+and destination policy. Never send an obsolete job. Track attempts per
+destination and process withdrawals for prior recipients.
+
+If a correction supersedes an unsent original, set `firstDelivery` to true
+for each destination that still needs a first copy. Pass the same current
+row to every destination. New recipients get a Create and previous recipients
+get an Update. Both carry the same revised Note with distinct activity IDs.
+Keep each destination's choice on retries. Use
+`wire.activity(current, { firstDelivery }).id` for that delivery.
+The public outbox keeps the Update. A withdrawal always sends Delete.
 
 ```ts
 const request = await wire.signedPost(current, {
-  inbox, signedAt: new Date(),
+  inbox, firstDelivery, signedAt: new Date(),
   sign: bytes => hostSigner.signRsaSha256(bytes),
 });
 await sendToApprovedInbox(request);

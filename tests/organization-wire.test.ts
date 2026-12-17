@@ -181,6 +181,27 @@ describe('host-signed requests', () => {
     }
   });
 
+  it('signs a distinct Create for a destination that missed the original Note', async () => {
+    const correction = wire.activity(updated);
+    const firstCopy = wire.activity(updated, { firstDelivery: true });
+    expect(correction.type).toBe('Update');
+    expect(firstCopy.type).toBe('Create');
+    expect(firstCopy.object).toEqual(correction.object);
+    expect(new Set([wire.activity(created).id, firstCopy.id, correction.id]).size).toBe(3);
+    for (const [firstDelivery, expected] of [[false, correction], [true, firstCopy]] as const) {
+      const inbox = firstDelivery ? 'https://second.example/inbox' : post.inbox;
+      const request = await wire.signedPost(updated, { ...post, inbox, firstDelivery });
+      expect(await request.json()).toEqual(expected);
+      const retry = await wire.signedPost(updated, { ...post, inbox, firstDelivery, signedAt: new Date() });
+      expect(await retry.json()).toEqual(expected);
+    }
+    expect(wire.outbox([updated]).orderedItems).toEqual([correction]);
+    expect(wire.activity(created, { firstDelivery: true })).toEqual(wire.activity(created));
+    expect(wire.activity(deleted, { firstDelivery: true })).toEqual(wire.activity(deleted));
+    expect(await (await wire.signedPost(deleted, { ...post, firstDelivery: true })).json())
+      .toEqual(wire.activity(deleted));
+  });
+
   it('refuses a mismatched signer or unsafe URL syntax', async () => {
     await expect(wire.signedPost(created, { ...post, sign: () => Buffer.from('wrong') })).rejects.toThrow();
     for (const inbox of ['http://remote.example/', 'https://login@remote.example/', 'https://remote.example/#x']) {
